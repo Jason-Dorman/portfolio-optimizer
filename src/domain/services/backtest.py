@@ -427,7 +427,13 @@ class BacktestService:
             the portfolio reached its lowest point relative to the prior peak;
             None when dates is not provided.
         """
-        running_peak = np.maximum.accumulate(values)
+        # Seed the running peak with the inception wealth V_0 = 1.0 (§4.8 defines
+        # DD_t against max_{u≤t} V_u with V_0 = 1). Without this, values[0] is its
+        # own peak and a first-period / from-inception loss is invisible, so the
+        # summary MDD is understated and inconsistent with the per-point drawdowns
+        # (which already seed peak_value = 1.0). Slicing [1:] keeps the peak array
+        # aligned 1:1 with `values` and `dates`.
+        running_peak = np.maximum.accumulate(np.concatenate(([1.0], values)))[1:]
         drawdowns = values / running_peak - 1.0
         trough_idx = int(np.argmin(drawdowns))
         mdd = float(drawdowns[trough_idx])

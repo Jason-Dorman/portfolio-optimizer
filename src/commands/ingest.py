@@ -102,14 +102,26 @@ class IngestPricesHandler:
                     errors.append(f"{ticker_upper}: vendor returned no bars")
                     continue
 
-                # VendorPriceBar has no adj_close; use close as the adjusted price.
-                # Schwab returns split/dividend-adjusted prices in the close field.
+                # adj_close is the return basis. Use the vendor's adjusted close
+                # when provided; otherwise fall back to the raw close and record
+                # that this series is unadjusted, so the fallback is explicit and
+                # auditable rather than a silent conflation (FR3/FR4). Returns
+                # over a split/dividend on a fallback series will be wrong until a
+                # corporate-action adjustment source is wired in.
+                if any(bar.adj_close is None for bar in vendor_bars):
+                    logger.warning(
+                        "Ingesting UNADJUSTED prices for %s from %s: vendor supplied "
+                        "no adjusted close, so adj_close falls back to raw close; "
+                        "returns will be wrong across splits/dividends until a "
+                        "corporate-action adjustment source is added.",
+                        ticker_upper, command.vendor_name,
+                    )
                 domain_bars = [
                     PriceBar(
                         asset_id=asset.asset_id,
                         bar_date=bar.bar_date,
                         frequency=bar.frequency,
-                        adj_close=bar.close,
+                        adj_close=bar.adj_close if bar.adj_close is not None else bar.close,
                         close=bar.close,
                         volume=bar.volume,
                         pulled_at=bar.pulled_at,

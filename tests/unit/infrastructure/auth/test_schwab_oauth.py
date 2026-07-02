@@ -115,7 +115,7 @@ async def test_handle_callback_returns_true_on_success():
         "expires_in": 1800,
     }
     with patch.object(svc._client, "post", return_value=_http_response(200, token_response)):
-        result = await svc.handle_callback("auth-code")
+        result = await svc.handle_callback("auth-code", "st8", expected_state="st8")
 
     assert result is True
 
@@ -126,7 +126,7 @@ async def test_handle_callback_saves_tokens():
     token_response = {"access_token": "acc", "refresh_token": "ref", "expires_in": 1800}
 
     with patch.object(svc._client, "post", return_value=_http_response(200, token_response)):
-        await svc.handle_callback("auth-code")
+        await svc.handle_callback("auth-code", "st8", expected_state="st8")
 
     repo.save_tokens.assert_awaited_once()
     call_kwargs = repo.save_tokens.await_args.kwargs
@@ -138,9 +138,33 @@ async def test_handle_callback_saves_tokens():
 async def test_handle_callback_returns_false_on_http_error():
     svc, _ = _make_svc()
     with patch.object(svc._client, "post", return_value=_http_response(400, {})):
-        result = await svc.handle_callback("bad-code")
+        result = await svc.handle_callback("bad-code", "st8", expected_state="st8")
 
     assert result is False
+
+
+@pytest.mark.asyncio
+async def test_handle_callback_rejects_state_mismatch_without_exchanging():
+    # Regression (n28): a mismatched state must abort BEFORE any token exchange
+    # (CSRF defense). The HTTP post must never be called.
+    svc, repo = _make_svc()
+    with patch.object(svc._client, "post") as mock_post:
+        result = await svc.handle_callback("auth-code", "attacker-state", expected_state="victim-state")
+
+    assert result is False
+    mock_post.assert_not_called()
+    repo.save_tokens.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_handle_callback_rejects_empty_expected_state():
+    # An empty/absent stored state must never validate (fail closed).
+    svc, repo = _make_svc()
+    with patch.object(svc._client, "post") as mock_post:
+        result = await svc.handle_callback("auth-code", "", expected_state="")
+
+    assert result is False
+    mock_post.assert_not_called()
 
 
 # --------------------------------------------------------------------------- #

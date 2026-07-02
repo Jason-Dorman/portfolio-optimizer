@@ -274,6 +274,43 @@ async def test_assumption_happy_path_calls_repo_create():
     assumption_repo.create.assert_awaited_once()
 
 
+async def test_assumption_restricts_to_common_date_overlap_no_nan():
+    # Regression (n5, FR4): assets on different calendars must be reduced to the
+    # common date overlap so the matrix handed to estimation is rectangular and
+    # NaN-free (partial NaNs corrupt μ/Σ and crash Ledoit-Wolf).
+    from types import SimpleNamespace
+
+    a, b = uuid4(), uuid4()
+    universe_repo = _make_universe_repo(asset_ids=[a, b])
+
+    ranges = {
+        a: [date(2023, 1, d) for d in range(1, 6)],   # Jan 1–5
+        b: [date(2023, 1, d) for d in range(3, 8)],   # Jan 3–7  → overlap Jan 3–5
+    }
+
+    return_repo = AsyncMock()
+
+    async def get_returns(asset_id, frequency, return_type, start, end):
+        return [SimpleNamespace(bar_date=d, ret=0.01) for d in ranges[asset_id]]
+
+    return_repo.get_returns.side_effect = get_returns
+
+    estimation_svc = _make_estimation_service()
+    handler = CreateAssumptionSetHandler(
+        universe_repo=universe_repo,
+        return_repo=return_repo,
+        assumption_repo=_make_assumption_repo(),
+        estimation_service=estimation_svc,
+    )
+    await handler.handle(_assumption_cmd())
+
+    # The DataFrame passed to compute_sigma is the common overlap, NaN-free.
+    passed_df = estimation_svc.compute_sigma.call_args.args[0]
+    assert not passed_df.isna().to_numpy().any()
+    assert list(passed_df.columns) == [a, b]
+    assert passed_df.shape[0] == 3  # Jan 3, 4, 5 only
+
+
 async def test_assumption_no_psd_repair_when_matrix_valid():
     asset_ids = [uuid4(), uuid4()]
     universe_repo = _make_universe_repo(asset_ids=asset_ids)

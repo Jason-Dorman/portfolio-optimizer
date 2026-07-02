@@ -81,6 +81,34 @@ def test_run_to_domain_maps_status_enum():
     assert result.status == OptimizationStatus.SUCCESS
 
 
+class _RaisingWeights:
+    """ORM row stand-in whose .weights access raises, as an unloaded async
+    relationship does (MissingGreenlet) when list() omits selectinload."""
+
+    def __init__(self, base):
+        self._base = base
+
+    def __getattr__(self, name):
+        if name == "weights":
+            raise RuntimeError("MissingGreenlet: weights relationship not loaded")
+        return getattr(self._base, name)
+
+
+def test_run_to_domain_header_does_not_touch_unloaded_weights():
+    # Regression (n2): list() builds header runs; dereferencing an unloaded
+    # weights relationship on an AsyncSession raises. include_weights=False must
+    # avoid the access entirely and yield empty weights.
+    row = _RaisingWeights(_orm_run())
+    run = _run_to_domain(row, include_weights=False)
+    assert run.weights == []
+
+
+def test_run_to_domain_full_read_still_loads_weights():
+    row = _orm_run(weights=[_orm_weight(weight=0.4), _orm_weight(weight=0.6)])
+    run = _run_to_domain(row)  # include_weights defaults to True
+    assert [w.weight for w in run.weights] == [0.4, 0.6]
+
+
 # --- immutability guards ---
 
 async def test_update_raises():

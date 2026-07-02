@@ -82,6 +82,57 @@ def _prices_cmd(**overrides):
 # ── IngestPricesHandler ─────────────────────────────────────────────────────
 
 
+def _handler_capturing_prices(vendor_bars, asset=None):
+    """Build an IngestPricesHandler and return (handler, price_repo) so the
+    bars handed to bulk_insert can be inspected."""
+    vendor_adapter = AsyncMock()
+    vendor_adapter.fetch_price_history.return_value = vendor_bars
+    vendor_repo = AsyncMock()
+    vendor_repo.get_or_create.return_value = uuid4()
+    asset_repo = AsyncMock()
+    asset_repo.get_by_ticker.return_value = asset if asset is not None else _make_asset()
+    price_repo = AsyncMock()
+    price_repo.bulk_insert.return_value = len(vendor_bars)
+    handler = IngestPricesHandler(
+        vendor_adapter=vendor_adapter,
+        vendor_repo=vendor_repo,
+        asset_repo=asset_repo,
+        price_repo=price_repo,
+    )
+    return handler, price_repo
+
+
+async def test_prices_uses_vendor_adj_close_distinct_from_close():
+    # Regression (n6/n7): a vendor-provided adjusted close must be stored as
+    # adj_close, kept distinct from the raw close — never conflated.
+    bar = _vendor_bar()
+    bar = bar.model_copy(update={"adj_close": 95.0, "close": 100.5})
+    handler, price_repo = _handler_capturing_prices([bar])
+
+    await handler.handle(_prices_cmd())
+
+    stored = price_repo.bulk_insert.call_args.args[0]
+    assert stored[0].adj_close == 95.0
+    assert stored[0].close == 100.5
+
+
+async def test_prices_falls_back_to_raw_close_when_adj_close_missing(caplog):
+    # Regression (n6/n7): when the vendor supplies no adjusted close, adj_close
+    # falls back to the raw close *and* the fallback is logged (not silent).
+    import logging
+
+    bar = _vendor_bar()  # adj_close defaults to None
+    assert bar.adj_close is None
+    handler, price_repo = _handler_capturing_prices([bar])
+
+    with caplog.at_level(logging.WARNING):
+        await handler.handle(_prices_cmd())
+
+    stored = price_repo.bulk_insert.call_args.args[0]
+    assert stored[0].adj_close == stored[0].close == 100.5
+    assert any("UNADJUSTED" in rec.message for rec in caplog.records)
+
+
 async def test_prices_happy_path_returns_bars_inserted():
     handler = _make_prices_handler(bars_inserted=10)
     result = await handler.handle(_prices_cmd())

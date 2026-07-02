@@ -306,6 +306,19 @@ class TestComputeMaxDrawdown:
         mdd, _ = svc._compute_max_drawdown(values)
         assert mdd == pytest.approx(0.0)
 
+    def test_from_inception_loss_counted_against_v0(self, svc: BacktestService):
+        """Regression (n4): the real caller passes portfolio_value starting at
+        V_1 (never V_0 = 1). A first-period loss must be measured against the
+        inception wealth of 1.0, not against V_1 itself."""
+        values = np.array([0.90, 0.95])  # −10% in period 1, partial recovery
+        mdd, _ = svc._compute_max_drawdown(values)
+        assert mdd == pytest.approx(-0.10, abs=1e-10)
+
+    def test_single_period_loss_counted(self, svc: BacktestService):
+        values = np.array([0.90])
+        mdd, _ = svc._compute_max_drawdown(values)
+        assert mdd == pytest.approx(-0.10, abs=1e-10)
+
 
 # ═══════════════════════════════════════════════════════════════════════════ #
 # _compute_tracking_error                                                       #
