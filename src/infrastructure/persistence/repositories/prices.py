@@ -38,27 +38,49 @@ class SqlPriceRepository(PriceRepository):
         frequency: Frequency,
         start: date | None = None,
         end: date | None = None,
+        vendor_id: UUID | None = None,
     ) -> list[DomainPriceBar]:
+        # Deterministic secondary key: within a date, the lowest vendor_id wins.
+        # This makes the series reproducible and lets us collapse to one bar per
+        # date, so downstream return computation is never fed a mix of vendors'
+        # prices for the same date (which silently corrupts P_t / P_{t-1}).
         stmt = (
             select(OrmPriceBar)
             .where(
                 OrmPriceBar.asset_id == asset_id,
                 OrmPriceBar.frequency == frequency.value,
             )
-            .order_by(OrmPriceBar.bar_date.asc())
+            .order_by(OrmPriceBar.bar_date.asc(), OrmPriceBar.vendor_id.asc())
         )
         if start is not None:
             stmt = stmt.where(OrmPriceBar.bar_date >= start)
         if end is not None:
             stmt = stmt.where(OrmPriceBar.bar_date <= end)
+        if vendor_id is not None:
+            stmt = stmt.where(OrmPriceBar.vendor_id == vendor_id)
         result = await self._session.execute(stmt)
-        return [self._to_domain(row) for row in result.scalars()]
+        bars = [self._to_domain(row) for row in result.scalars()]
+        if vendor_id is not None:
+            return bars
+        # No vendor pinned: keep exactly one bar per date (the first in the
+        # deterministic order above) so the series has at most one bar per date.
+        deduped: list[DomainPriceBar] = []
+        seen_dates: set[date] = set()
+        for bar in bars:
+            if bar.bar_date not in seen_dates:
+                seen_dates.add(bar.bar_date)
+                deduped.append(bar)
+        return deduped
 
-    async def get_latest_date(self, asset_id: UUID, frequency: Frequency) -> date | None:
+    async def get_latest_date(
+        self, asset_id: UUID, frequency: Frequency, vendor_id: UUID | None = None
+    ) -> date | None:
         stmt = select(func.max(OrmPriceBar.bar_date)).where(
             OrmPriceBar.asset_id == asset_id,
             OrmPriceBar.frequency == frequency.value,
         )
+        if vendor_id is not None:
+            stmt = stmt.where(OrmPriceBar.vendor_id == vendor_id)
         result = await self._session.execute(stmt)
         return result.scalar_one_or_none()
 

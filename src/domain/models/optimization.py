@@ -20,15 +20,18 @@ from .enums import Objective, OptimizationStatus, RunType
 class AssetBound(BaseModel):
     """Per-asset weight bounds [min_weight, max_weight].
 
-    Both bounds are in [0, 1] for long-only portfolios.
-    min_weight must not exceed max_weight.
+    Bounds are unclamped floats: negative bounds express permitted short legs
+    and bounds above 1 express leveraged legs (FR10). Long-only enforcement is
+    the solver's responsibility via OptimizationConstraints.long_only — not a
+    value-object clamp, which would make the short/leverage path unreachable.
+    The only invariant here is min_weight ≤ max_weight.
     """
 
     model_config = ConfigDict(frozen=True)
 
     asset_id: UUID
-    min_weight: float = Field(ge=0.0, le=1.0)
-    max_weight: float = Field(ge=0.0, le=1.0)
+    min_weight: float
+    max_weight: float
 
     @model_validator(mode="after")
     def _valid_range(self) -> AssetBound:
@@ -96,7 +99,9 @@ class PortfolioWeight(BaseModel):
 
     run_id: UUID
     asset_id: UUID
-    weight: float = Field(ge=0.0, le=1.0)
+    # Unclamped: shorts are negative and leveraged longs exceed 1 (FR10). The
+    # solver enforces long-only when requested; the value object only stores.
+    weight: float
     mcr: float
     crc: float
     prc: float
@@ -110,7 +115,11 @@ class OptimizationResult(BaseModel):
     """Portfolio-level statistics for a successful optimization run.
 
     1:1 with OptimizationRun (run_id is the shared key).
-    hhi = Σ wᵢ²  ∈ (0, 1];  effective_n = 1 / hhi ≥ 1.
+    hhi = Σ wᵢ²  > 0;  effective_n = 1 / hhi.
+    For long-only fully-invested portfolios hhi ∈ (0, 1] and effective_n ≥ 1,
+    but under shorting/leverage (FR10) Σ wᵢ² can exceed 1 (e.g. weights
+    [1.5, -0.5] → hhi = 2.5, effective_n = 0.4), so no upper/lower clamp is
+    imposed beyond hhi > 0. effective_n == 1/hhi is still enforced.
     sharpe is None when the risk-free rate was not applicable (e.g. MVP run).
     """
 
@@ -121,8 +130,8 @@ class OptimizationResult(BaseModel):
     variance: float = Field(ge=0.0)
     stdev: float = Field(ge=0.0)
     sharpe: float | None = None
-    hhi: float = Field(gt=0.0, le=1.0)
-    effective_n: float = Field(ge=1.0)
+    hhi: float = Field(gt=0.0)
+    effective_n: float = Field(gt=0.0)
     explanation: str  # plain-language portfolio summary
 
     @model_validator(mode="after")

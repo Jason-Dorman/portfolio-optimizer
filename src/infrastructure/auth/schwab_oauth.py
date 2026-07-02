@@ -37,8 +37,8 @@ class SchwabOAuthService:
     Typical usage:
         1. state = svc.generate_state()          # store in session
         2. url   = svc.get_authorization_url(state)
-        3. redirect user → user authorises → Schwab calls back
-        4. await svc.handle_callback(code)
+        3. redirect user → user authorises → Schwab calls back with code + state
+        4. await svc.handle_callback(code, returned_state, expected_state=state)
         5. token = await svc.get_valid_access_token()
     """
 
@@ -79,11 +79,30 @@ class SchwabOAuthService:
     # OAuth flow                                                           #
     # ------------------------------------------------------------------ #
 
-    async def handle_callback(self, code: str) -> bool:
-        """Exchange the authorization code for tokens.
+    async def handle_callback(
+        self, code: str, returned_state: str, expected_state: str
+    ) -> bool:
+        """Exchange the authorization code for tokens after validating state.
 
-        Returns True on success, False if the exchange fails (logs the error).
+        ``returned_state`` is the ``state`` query parameter Schwab appends to the
+        callback; ``expected_state`` is the value stored server-side when
+        ``get_authorization_url`` was built. The code is exchanged only when they
+        match (constant-time compare) — this is the entire purpose of the state
+        parameter and the defense against CSRF / login-CSRF, where an attacker
+        replays a callback to bind their tokens into the victim's session.
+
+        Returns True on success, False if the state check fails or the exchange
+        fails (logs the reason).
         """
+        if (
+            not expected_state
+            or not returned_state
+            or not secrets.compare_digest(returned_state, expected_state)
+        ):
+            logger.warning(
+                "Schwab OAuth callback rejected: state mismatch (possible CSRF)"
+            )
+            return False
         try:
             response = await self._client.post(
                 f"{self._AUTH_BASE}/token",

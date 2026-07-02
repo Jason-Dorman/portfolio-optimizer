@@ -17,6 +17,11 @@ class Settings(BaseSettings):
     schwab_client_secret: Optional[str] = None
     schwab_callback_url: str = "https://127.0.0.1:5000/callback"
 
+    # Master key used to encrypt OAuth tokens at rest. Required before the Schwab
+    # integration can persist tokens; supply a random value (e.g. the output of
+    # cryptography.fernet.Fernet.generate_key()). Never commit a real value.
+    token_encryption_key: Optional[str] = None
+
     # FRED — optional at load time; validated at call time by the FRED adapter
     fred_api_key: Optional[str] = None
 

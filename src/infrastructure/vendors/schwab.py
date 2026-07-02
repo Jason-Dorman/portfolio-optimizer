@@ -41,6 +41,11 @@ def _to_epoch_ms(d: date) -> int:
 
 def _parse_candle(candle: dict, ticker: str, frequency: Frequency, pulled_at: datetime) -> VendorPriceBar:
     bar_date = datetime.fromtimestamp(candle["datetime"] / 1000, tz=timezone.utc).date()
+    # Schwab's /pricehistory candles carry only raw OHLC — there is no
+    # adjusted-close field on the response — so adj_close is left None rather
+    # than aliasing the raw close as if it were adjusted. Ingest handles the
+    # unadjusted case explicitly. Populate adj_close here only if/when a true
+    # corporate-action-adjusted source is wired in.
     return VendorPriceBar(
         ticker=ticker,
         bar_date=bar_date,
@@ -49,6 +54,7 @@ def _parse_candle(candle: dict, ticker: str, frequency: Frequency, pulled_at: da
         high=candle["high"],
         low=candle["low"],
         close=candle["close"],
+        adj_close=None,
         volume=candle.get("volume"),
         pulled_at=pulled_at,
     )

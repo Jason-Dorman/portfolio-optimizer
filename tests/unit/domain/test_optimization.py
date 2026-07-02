@@ -51,6 +51,18 @@ def test_asset_bound_min_greater_than_max_raises():
         AssetBound(asset_id=uuid4(), min_weight=0.50, max_weight=0.10)
 
 
+def test_asset_bound_allows_negative_min_for_shorting():
+    # FR10: per-asset bounds must be usable with shorting (negative bound).
+    ab = AssetBound(asset_id=uuid4(), min_weight=-0.20, max_weight=0.0)
+    assert ab.min_weight == -0.20
+
+
+def test_asset_bound_allows_leveraged_max_above_one():
+    # FR10: leverage cap L > 1 means a per-asset upper bound can exceed 1.
+    ab = AssetBound(asset_id=uuid4(), min_weight=0.0, max_weight=1.50)
+    assert ab.max_weight == 1.50
+
+
 # --- OptimizationConstraints ---
 
 def test_optimization_constraints_defaults():
@@ -89,11 +101,20 @@ def test_portfolio_weight_construction():
     assert pw.weight == 0.25
 
 
-def test_portfolio_weight_above_one_raises():
-    with pytest.raises(ValidationError):
-        PortfolioWeight(
-            run_id=uuid4(), asset_id=uuid4(), weight=1.1, mcr=0.1, crc=0.05, prc=0.25
-        )
+def test_portfolio_weight_leveraged_above_one_allowed():
+    # FR10: a leveraged long leg (weight > 1) must be persistable, not rejected.
+    pw = PortfolioWeight(
+        run_id=uuid4(), asset_id=uuid4(), weight=1.5, mcr=0.1, crc=0.05, prc=0.25
+    )
+    assert pw.weight == 1.5
+
+
+def test_portfolio_weight_short_negative_allowed():
+    # FR10: a short leg (negative weight) must be persistable, not rejected.
+    pw = PortfolioWeight(
+        run_id=uuid4(), asset_id=uuid4(), weight=-0.5, mcr=0.1, crc=0.05, prc=0.25
+    )
+    assert pw.weight == -0.5
 
 
 def test_portfolio_weight_risk_decomposition_property_type():
@@ -154,6 +175,23 @@ def test_optimization_result_effective_n_inconsistent_raises():
             effective_n=3.0,  # 1/0.25 = 4.0 ≠ 3.0
             explanation="Test",
         )
+
+
+def test_optimization_result_leveraged_hhi_above_one_allowed():
+    # FR10: weights [1.5, -0.5] → hhi = 2.5, effective_n = 0.4 is a valid,
+    # storable leveraged result. Consistency (effective_n == 1/hhi) still holds.
+    r = OptimizationResult(
+        run_id=uuid4(),
+        exp_return=0.10,
+        variance=0.09,
+        stdev=0.3,
+        sharpe=0.2,
+        hhi=2.5,
+        effective_n=0.4,
+        explanation="Leveraged long/short portfolio.",
+    )
+    assert r.hhi == 2.5
+    assert r.effective_n == 0.4
 
 
 # --- OptimizationRun: status / reason invariant ---

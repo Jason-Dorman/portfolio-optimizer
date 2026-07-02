@@ -213,14 +213,28 @@ class CreateAssumptionSetHandler:
                 "Ensure prices are ingested and returns are computed first.",
             )
 
-        # Drop assets with no data in the window (inner join on dates)
+        # Drop assets with no data anywhere in the window (fully-empty columns).
         returns_df = returns_df.dropna(axis=1, how="all")
-        active_asset_ids: list[UUID] = list(returns_df.columns)
 
-        if len(active_asset_ids) < 2:
+        if returns_df.shape[1] < 2:
             raise HTTPException(
                 status_code=422,
                 detail="At least 2 assets with return data are required to estimate Σ.",
+            )
+
+        # FR4: use the common date overlap by default. Restrict to dates where
+        # every remaining asset has a return, producing a rectangular, NaN-free
+        # matrix. Without this, assets on different calendars leave partial NaNs
+        # that (a) make μ and Σ average over mismatched windows and (b) crash
+        # NaN-intolerant estimators such as Ledoit-Wolf (sklearn raises on NaN).
+        returns_df = returns_df.dropna(axis=0, how="any")
+        active_asset_ids: list[UUID] = list(returns_df.columns)
+
+        if returns_df.shape[0] < 2:
+            raise HTTPException(
+                status_code=422,
+                detail="Fewer than 2 dates where all selected assets have "
+                "overlapping return data; cannot estimate μ/Σ over a common window.",
             )
 
         annualization_factor = command.frequency.periods_per_year

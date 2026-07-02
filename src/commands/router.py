@@ -81,6 +81,7 @@ from src.infrastructure.persistence.repositories.screening import SqlScreeningRe
 from src.infrastructure.persistence.repositories.universes import SqlUniverseRepository
 from src.infrastructure.persistence.repositories.vendors import SqlDataVendorRepository
 from src.infrastructure.auth.schwab_oauth import SchwabOAuthService
+from src.infrastructure.auth.token_cipher import TokenCipher
 from src.infrastructure.auth.token_repository import SqlTokenRepository
 from src.infrastructure.vendors.fred import FredAdapter
 from src.infrastructure.vendors.schwab import SchwabAdapter
@@ -217,11 +218,18 @@ def _ingest_prices_handler(
             status_code=503,
             detail="Schwab credentials are not configured. Set SCHWAB_CLIENT_ID and SCHWAB_CLIENT_SECRET.",
         )
+    if not settings.token_encryption_key:
+        raise HTTPException(
+            status_code=503,
+            detail="TOKEN_ENCRYPTION_KEY is not configured; refusing to store Schwab "
+            "tokens without encryption at rest. Set TOKEN_ENCRYPTION_KEY in environment.",
+        )
+    cipher = TokenCipher.from_secret(settings.token_encryption_key)
     oauth_service = SchwabOAuthService(
         client_id=settings.schwab_client_id,
         client_secret=settings.schwab_client_secret,
         callback_url=settings.schwab_callback_url,
-        token_repository=SqlTokenRepository(session),
+        token_repository=SqlTokenRepository(session, cipher=cipher),
     )
     return IngestPricesHandler(
         vendor_adapter=SchwabAdapter(oauth_service=oauth_service),

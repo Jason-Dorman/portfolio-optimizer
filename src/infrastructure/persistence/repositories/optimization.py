@@ -50,10 +50,13 @@ def _result_to_domain(row: OrmOptResult) -> DomainOptResult:
     )
 
 
-def _run_to_domain(row: OrmOptRun) -> DomainOptRun:
+def _run_to_domain(row: OrmOptRun, include_weights: bool = True) -> DomainOptRun:
     constraints = OptimizationConstraints.model_validate(row.constraints)
     result = _result_to_domain(row.result) if row.result is not None else None
-    weights = [_weight_to_domain(w) for w in row.weights]
+    # header-only reads (list()) do not eager-load the weights relationship;
+    # touching row.weights there would trigger a lazy load on the AsyncSession
+    # and raise MissingGreenlet. Only dereference it when it was loaded.
+    weights = [_weight_to_domain(w) for w in row.weights] if include_weights else []
     return DomainOptRun(
         run_id=row.run_id,
         assumption_id=row.assumption_id,
@@ -110,15 +113,9 @@ class SqlOptimizationRepository(OptimizationRepository):
             stmt = stmt.where(OrmOptRun.status == status.value)
         result = await self._session.execute(stmt)
         rows = result.scalars().all()
-        # Build domain runs with empty weights (list() is a header operation)
-        domain_runs = []
-        for row in rows:
-            run = _run_to_domain(row)
-            # Replace weights with empty list since we didn't load them
-            domain_runs.append(
-                run.model_copy(update={"weights": []})
-            )
-        return domain_runs
+        # Header operation: weights relationship is intentionally not loaded, so
+        # build the domain runs without dereferencing it (include_weights=False).
+        return [_run_to_domain(row, include_weights=False) for row in rows]
 
     async def create(self, entity: DomainOptRun) -> DomainOptRun:
         run_row = OrmOptRun(

@@ -25,16 +25,29 @@ class PriceRepository(ABC):
         frequency: Frequency,
         start: date | None = None,
         end: date | None = None,
+        vendor_id: UUID | None = None,
     ) -> list[PriceBar]:
         """Return price bars for one asset in ascending date order.
 
         start and end are inclusive.  When omitted the full available history
         is returned for the given frequency.
+
+        Because price_bars' key includes vendor_id, one (asset, date, frequency)
+        may have bars from multiple vendors.  The returned series always contains
+        at most one bar per date: when ``vendor_id`` is given, only that vendor's
+        bars are returned; otherwise a single vendor is chosen deterministically
+        per date so returns are reproducible (never a non-deterministic mix).
         """
 
     @abstractmethod
-    async def get_latest_date(self, asset_id: UUID, frequency: Frequency) -> date | None:
-        """Return the most recent bar_date for the asset/frequency pair, or None."""
+    async def get_latest_date(
+        self, asset_id: UUID, frequency: Frequency, vendor_id: UUID | None = None
+    ) -> date | None:
+        """Return the most recent bar_date for the asset/frequency pair, or None.
+
+        When ``vendor_id`` is given, scopes the lookup to that vendor (so
+        incremental ingest fetches only the dates missing for that vendor).
+        """
 
     @abstractmethod
     async def bulk_insert(self, bars: list[PriceBar]) -> int:
